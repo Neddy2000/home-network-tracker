@@ -1,0 +1,178 @@
+@page "/alerts"
+@using Microsoft.EntityFrameworkCore
+@inject IDbContextFactory<DefenderDbContext> DbFactory
+
+<div class="header-bar">
+    <div>
+        <h1>Security Alert Center</h1>
+        <p style="color: var(--text-secondary); margin-top: 0.25rem;">Intrusion detection events and active network threats</p>
+    </div>
+</div>
+
+<!-- Filters -->
+<div style="background: var(--bg-surface); backdrop-filter: blur(20px); border: 1px solid var(--border-glass); border-radius: 16px; padding: 1.25rem; display: flex; gap: 1.5rem; align-items: center; margin-bottom: 1.5rem;">
+    <div style="display: flex; flex-direction: column; gap: 0.35rem;">
+        <span style="font-size: 0.75rem; color: var(--text-secondary); font-weight: 600; text-transform: uppercase;">Status</span>
+        <select @value="StatusFilter" @onchange="OnStatusFilterChanged"
+                style="background: rgba(255,255,255,0.05); color: #fff; border: 1px solid var(--border-glass); border-radius: 6px; padding: 0.4rem 0.8rem; font-family: inherit;">
+            <option value="All" style="background: var(--bg-surface-opaque)">All Alerts</option>
+            <option value="Open" style="background: var(--bg-surface-opaque)">Open</option>
+            <option value="Acknowledged" style="background: var(--bg-surface-opaque)">Acknowledged</option>
+            <option value="Resolved" style="background: var(--bg-surface-opaque)">Resolved</option>
+        </select>
+    </div>
+
+    <div style="display: flex; flex-direction: column; gap: 0.35rem;">
+        <span style="font-size: 0.75rem; color: var(--text-secondary); font-weight: 600; text-transform: uppercase;">Severity</span>
+        <select @value="SeverityFilter" @onchange="OnSeverityFilterChanged"
+                style="background: rgba(255,255,255,0.05); color: #fff; border: 1px solid var(--border-glass); border-radius: 6px; padding: 0.4rem 0.8rem; font-family: inherit;">
+            <option value="All" style="background: var(--bg-surface-opaque)">All Severities</option>
+            <option value="Critical" style="background: var(--bg-surface-opaque)">Critical</option>
+            <option value="Warning" style="background: var(--bg-surface-opaque)">Warning</option>
+            <option value="Info" style="background: var(--bg-surface-opaque)">Info</option>
+        </select>
+    </div>
+</div>
+
+<!-- Alerts Table -->
+<div class="table-container">
+    <div class="table-header">
+        <span>Triggered Alerts (@_alerts.Count)</span>
+    </div>
+    <div style="overflow-x: auto;">
+        <table>
+            <thead>
+                <tr>
+                    <th>Timestamp</th>
+                    <th>Alert Type</th>
+                    <th>Source IP</th>
+                    <th>Severity</th>
+                    <th>Details</th>
+                    <th>Status</th>
+                    <th>Actions</th>
+                </tr>
+            </thead>
+            <tbody>
+                @if (_alerts.Count == 0)
+                {
+                    <tr>
+                        <td colspan="7" style="text-align: center; color: var(--text-secondary); padding: 3rem;">No alerts matched the criteria.</td>
+                    </tr>
+                }
+                else
+                {
+                    @foreach (var alert in _alerts)
+                    {
+                        <tr>
+                            <td style="font-size: 0.9rem;">@alert.Timestamp.ToLocalTime().ToString("g")</td>
+                            <td style="font-weight: 600; color: #fff;">@alert.AlertType</td>
+                            <td style="color: var(--accent-blue)">@alert.SourceIp</td>
+                            <td>
+                                <span class="badge badge-@(alert.Severity.ToLower())">@alert.Severity</span>
+                            </td>
+                            <td style="max-width: 320px; font-size: 0.9rem; color: var(--text-secondary); white-space: normal; word-break: break-word;">
+                                @alert.Details
+                            </td>
+                            <td>
+                                <span class="badge" style="background: rgba(255,255,255,0.05); border: 1px solid var(--border-glass)">
+                                    @alert.Status
+                                </span>
+                                @if (alert.IsFalsePositive)
+                                {
+                                    <span class="badge badge-info" style="margin-left: 0.35rem; font-size: 0.7rem;">FP</span>
+                                }
+                            </td>
+                            <td>
+                                <div style="display: flex; gap: 0.35rem;">
+                                    @if (alert.Status == "Open")
+                                    {
+                                        <button class="btn btn-sm btn-primary" @onclick='() => UpdateStatus(alert, "Acknowledged")'>Ack</button>
+                                    }
+                                    @if (alert.Status != "Resolved")
+                                    {
+                                        <button class="btn btn-sm" @onclick='() => UpdateStatus(alert, "Resolved")'>Resolve</button>
+                                    }
+                                    <button class="btn btn-sm" style="background: rgba(239, 71, 111, 0.1); color: var(--status-danger);" 
+                                            @onclick="@(() => MarkFalsePositive(alert))">
+                                        @(alert.IsFalsePositive ? "Unmark FP" : "FP")
+                                    </button>
+                                </div>
+                            </td>
+                        </tr>
+                    }
+                }
+            </tbody>
+        </table>
+    </div>
+</div>
+
+@code {
+    private List<SecurityAlert> _alerts = new();
+    private string StatusFilter = "All";
+    private string SeverityFilter = "All";
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadAlerts();
+    }
+
+    private async Task LoadAlerts()
+    {
+        using var db = await DbFactory.CreateDbContextAsync();
+        var query = db.SecurityAlerts.AsQueryable();
+
+        if (StatusFilter != "All")
+        {
+            query = query.Where(a => a.Status == StatusFilter);
+        }
+
+        if (SeverityFilter != "All")
+        {
+            query = query.Where(a => a.Severity == SeverityFilter);
+        }
+
+        _alerts = await query.OrderByDescending(a => a.Timestamp).ToListAsync();
+    }
+
+    private async Task UpdateStatus(SecurityAlert alert, string newStatus)
+    {
+        using var db = await DbFactory.CreateDbContextAsync();
+        var entry = await db.SecurityAlerts.FindAsync(alert.Id);
+        if (entry != null)
+        {
+            entry.Status = newStatus;
+            await db.SaveChangesAsync();
+            alert.Status = newStatus;
+            await LoadAlerts();
+        }
+    }
+
+    private async Task MarkFalsePositive(SecurityAlert alert)
+    {
+        using var db = await DbFactory.CreateDbContextAsync();
+        var entry = await db.SecurityAlerts.FindAsync(alert.Id);
+        if (entry != null)
+        {
+            entry.IsFalsePositive = !entry.IsFalsePositive;
+            // Also mark as resolved if flagged as False Positive
+            if (entry.IsFalsePositive)
+            {
+                entry.Status = "Resolved";
+            }
+            await db.SaveChangesAsync();
+            await LoadAlerts();
+        }
+    }
+
+    private async Task OnStatusFilterChanged(ChangeEventArgs e)
+    {
+        StatusFilter = e.Value?.ToString() ?? "All";
+        await LoadAlerts();
+    }
+
+    private async Task OnSeverityFilterChanged(ChangeEventArgs e)
+    {
+        SeverityFilter = e.Value?.ToString() ?? "All";
+        await LoadAlerts();
+    }
+}

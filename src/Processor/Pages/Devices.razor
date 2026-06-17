@@ -1,0 +1,119 @@
+@page "/devices"
+@using Microsoft.EntityFrameworkCore
+@inject IDbContextFactory<DefenderDbContext> DbFactory
+
+<div class="header-bar">
+    <div>
+        <h1>Network Device Inventory</h1>
+        <p style="color: var(--text-secondary); margin-top: 0.25rem;">Authorized and discovered active hosts on the local network</p>
+    </div>
+</div>
+
+<div class="table-container">
+    <div class="table-header">
+        <span>Device Inventory (@_devices.Count)</span>
+    </div>
+    <div style="overflow-x: auto;">
+        <table>
+            <thead>
+                <tr>
+                    <th>MAC Address</th>
+                    <th>IP Address</th>
+                    <th>Hostname</th>
+                    <th>Type</th>
+                    <th>Last Seen</th>
+                    <th>Trust Status</th>
+                    <th>Actions</th>
+                </tr>
+            </thead>
+            <tbody>
+                @if (_devices.Count == 0)
+                {
+                    <tr>
+                        <td colspan="7" style="text-align: center; color: var(--text-secondary); padding: 3rem;">No devices discovered yet.</td>
+                    </tr>
+                }
+                else
+                {
+                    @foreach (var device in _devices)
+                    {
+                        <tr>
+                            <td style="font-family: monospace; font-weight: 600;">@device.MacAddress</td>
+                            <td style="color: var(--accent-blue)">@device.IpAddress</td>
+                            <td>@device.Hostname</td>
+                            <td>
+                                <select value="@device.DeviceType" @onchange="(e) => UpdateDeviceType(device, e.Value?.ToString())" 
+                                        style="background: rgba(255,255,255,0.05); color: #fff; border: 1px solid var(--border-glass); border-radius: 4px; padding: 0.2rem 0.5rem; font-family: inherit;">
+                                    <option value="Unknown" style="background: var(--bg-surface-opaque)">Unknown</option>
+                                    <option value="IoT" style="background: var(--bg-surface-opaque)">IoT Device</option>
+                                    <option value="Mobile" style="background: var(--bg-surface-opaque)">Mobile Phone</option>
+                                    <option value="Workstation" style="background: var(--bg-surface-opaque)">Workstation</option>
+                                    <option value="Server" style="background: var(--bg-surface-opaque)">Server</option>
+                                    <option value="Router" style="background: var(--bg-surface-opaque)">Router/Gateway</option>
+                                </select>
+                            </td>
+                            <td style="font-size: 0.9rem;">@device.LastSeen.ToLocalTime().ToString("g")</td>
+                            <td>
+                                @if (device.IsTrusted)
+                                {
+                                    <span class="badge" style="background: rgba(6, 214, 160, 0.15); color: var(--status-safe); border: 1px solid rgba(6, 214, 160, 0.3)">Trusted</span>
+                                }
+                                else
+                                {
+                                    <span class="badge badge-warning">Untrusted</span>
+                                }
+                            </td>
+                            <td>
+                                <button class="btn btn-sm @(device.IsTrusted ? "btn-secondary" : "btn-primary")" 
+                                        @onclick="() => ToggleTrust(device)">
+                                    @(device.IsTrusted ? "Revoke Trust" : "Mark Trusted")
+                                </button>
+                            </td>
+                        </tr>
+                    }
+                }
+            </tbody>
+        </table>
+    </div>
+</div>
+
+@code {
+    private List<NetworkDevice> _devices = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadDevices();
+    }
+
+    private async Task LoadDevices()
+    {
+        using var db = await DbFactory.CreateDbContextAsync();
+        _devices = await db.NetworkDevices.OrderByDescending(d => d.LastSeen).ToListAsync();
+    }
+
+    private async Task ToggleTrust(NetworkDevice device)
+    {
+        using var db = await DbFactory.CreateDbContextAsync();
+        var entry = await db.NetworkDevices.FindAsync(device.MacAddress);
+        if (entry != null)
+        {
+            entry.IsTrusted = !entry.IsTrusted;
+            await db.SaveChangesAsync();
+            device.IsTrusted = entry.IsTrusted;
+        }
+    }
+
+    private async Task UpdateDeviceType(NetworkDevice device, string? newType)
+    {
+        if (string.IsNullOrEmpty(newType)) return;
+        
+        using var db = await DbFactory.CreateDbContextAsync();
+        var entry = await db.NetworkDevices.FindAsync(device.MacAddress);
+        if (entry != null)
+        {
+            entry.DeviceType = newType;
+            await db.SaveChangesAsync();
+            device.DeviceType = newType;
+        }
+    }
+}

@@ -1,0 +1,138 @@
+@page "/"
+@using Microsoft.AspNetCore.Components.Web
+@namespace HomeNetworkTracker.Processor.Pages
+@addTagHelper *, Microsoft.AspNetCore.Mvc.TagHelpers
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <base href="/" />
+    <title>Home Network Tracker</title>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;800&display=swap" />
+    <link rel="stylesheet" href="css/site.css" />
+    <component type="typeof(HeadOutlet)" render-mode="ServerPrerendered" />
+    <style>
+        #world-map { height: 1000px; min-height: 1000px; width: 100%; border-radius: 8px; background: #1a1a1a; }
+        .leaflet-container { background: #111 !important; }
+        
+        /* City Label Styling */
+        .city-text-label span {
+            background: rgba(0, 0, 0, 0.7);
+            color: #00f2ff;
+            padding: 2px 6px;
+            border-radius: 4px;
+            font-size: 11px;
+            white-space: nowrap;
+            border: 1px solid #333;
+            font-family: 'Outfit', sans-serif;
+        }
+
+        /* Pulse Animation for Home Marker */
+        .home-pulse {
+            background: #007bff;
+            border-radius: 50%;
+            box-shadow: 0 0 0 rgba(0, 123, 255, 0.4);
+            animation: pulse 2s infinite;
+        }
+
+        @@keyframes pulse {
+            0% { box-shadow: 0 0 0 0 rgba(0, 123, 255, 0.7); }
+            70% { box-shadow: 0 0 0 15px rgba(0, 123, 255, 0); }
+            100% { box-shadow: 0 0 0 0 rgba(0, 123, 255, 0); }
+        }
+    </style>
+</head>
+<body>
+    <component type="typeof(App)" render-mode="Server" />
+
+    <script src="_framework/blazor.server.js"></script>
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script>
+        window.mapInterop = {
+            map: null,
+            connectionLayer: null,
+            init: function (elementId, lat, lon) {
+                if (this.map) return;
+                this.map = L.map(elementId, {
+                    center: [lat || 20, lon || 0],
+                    zoom: 3,
+                    minZoom: 1,
+                    maxZoom: 5,
+                    dragging: true,
+                    scrollWheelZoom: true,
+                    doubleClickZoom: true,
+                    touchZoom: true,
+                    boxZoom: true,
+                    keyboard: true,
+                    zoomControl: true,
+                    attributionControl: false,
+                    worldCopyJump: false,
+                    maxBounds: [[-90, -180], [90, 180]],
+                    maxBoundsViscosity: 1.0
+                });
+                L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+                    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>',
+                    subdomains: 'abcd',
+                    maxZoom: 20
+                }).addTo(this.map);
+
+                this.connectionLayer = L.layerGroup().addTo(this.map);
+                setTimeout(() => { 
+                    this.map.invalidateSize(); 
+                    this.map.setView([lat || 20, lon || 0], 3); 
+                }, 200);
+            },
+            updateConnections: function (homeLat, homeLon, homeIp, connections) {
+                if (!this.connectionLayer) return;
+                this.connectionLayer.clearLayers();
+
+                // Add Pulsing Home Marker
+                L.marker([homeLat, homeLon], {
+                    icon: L.divIcon({
+                        className: 'home-pulse',
+                        iconSize: [12, 12]
+                    })
+                }).addTo(this.connectionLayer).bindPopup(`<strong>Home</strong><br>${homeIp}`);
+
+                connections.forEach(conn => {
+                    const intensity = Math.min(conn.count, 100);
+                    
+                    // Cyberpunk Palette
+                    let color = '#00f2ff'; // Cyan (Low)
+                    if (intensity > 50) color = '#fffb00';      // Gold (Critical)
+                    else if (intensity > 25) color = '#ff0055'; // Pink (High)
+                    else if (intensity > 10) color = '#7000ff'; // Purple (Moderate)
+
+                    // Scale radius based on zoom level and intensity
+                    const zoom = this.map.getZoom();
+                    const baseRadius = 180000 / Math.pow(2, zoom - 3);
+                    const radius = Math.min(baseRadius + (intensity * 12000), 1200000);
+
+                    L.circle([conn.lat, conn.lon], {
+                        radius: radius,
+                        fillColor: color,
+                        fillOpacity: 0.24,
+                        stroke: false
+                    }).addTo(this.connectionLayer)
+                      .bindPopup(`<strong>${conn.city ?? conn.ip}</strong><br>${conn.country ?? ''}<br>Connections: ${conn.count}`);
+
+                    if (conn.city) {
+                        const labelText = `${conn.city}${conn.country ? ', ' + conn.country : ''}`;
+                        L.marker([conn.lat, conn.lon], {
+                            icon: L.divIcon({
+                                className: 'city-text-label',
+                                html: `<span>${labelText}</span>`,
+                                iconSize: [140, 24],
+                                iconAnchor: [70, 12]
+                            })
+                        }).addTo(this.connectionLayer);
+                    }
+                });
+            }
+        };
+    </script>
+</body>
+</html>

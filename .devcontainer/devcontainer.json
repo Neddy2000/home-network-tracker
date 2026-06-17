@@ -1,0 +1,25 @@
+{
+	"name": "Home Network Tracker (.NET)",
+	"image": "mcr.microsoft.com/devcontainers/dotnet:10.0",
+	"features": {
+		"ghcr.io/devcontainers/features/docker-outside-of-docker:1": {
+			"version": "latest",
+			"enableNonRootDocker": "true",
+			"moby": "true"
+		}
+	},
+	"customizations": {
+		"vscode": {
+			"settings": {
+				"dotnet.defaultSolution": "HomeNetworkTracker.sln"
+			},
+			"extensions": [
+				"ms-dotnettools.csharp",
+				"ms-dotnettools.csdevkit",
+				"ms-azuretools.vscode-docker"
+			]
+		}
+	},
+	"forwardPorts": [8080, 5432, 5672, 15672, 6379],
+	"postCreateCommand": "dotnet restore HomeNetworkTracker.sln"
+}

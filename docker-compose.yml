@@ -1,0 +1,102 @@
+version: '3.8'
+
+services:
+  postgres:
+    image: postgres:15-alpine
+    container_name: hnt-postgres
+    environment:
+      POSTGRES_DB: hnt_db
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d hnt_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: hnt-redis
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  rabbitmq:
+    image: rabbitmq:3-management-alpine
+    container_name: hnt-rabbitmq
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    healthcheck:
+      test: rabbitmq-diagnostics -q ping
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  processor:
+    image: home-network-tracker-processor
+    build:
+      context: .
+      dockerfile: src/Processor/Dockerfile
+    container_name: hnt-processor
+    ports:
+      - "8080:8080"
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Development
+      - POSTGRES_HOST=postgres
+      - POSTGRES_DB=hnt_db
+      - POSTGRES_USER=postgres
+      - POSTGRES_PASSWORD=postgres
+      - REDIS_HOST=redis
+      - RABBITMQ_HOST=rabbitmq
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+
+  sniffer:
+    image: home-network-tracker-sniffer
+    build:
+      context: .
+      dockerfile: src/Sniffer/Dockerfile
+    container_name: hnt-sniffer
+    profiles: ["linux"]
+    environment:
+      # Use MOCK_MODE=true for plug-and-play testing (especially on macOS/Windows Devs)
+      - MOCK_MODE=false
+      - RABBITMQ_HOST=rabbitmq
+      # Toggle these for physical packet capture on a Linux host:
+      # - MOCK_MODE=false
+      # - INTERFACE_NAME=eth0
+      # - RABBITMQ_HOST=host.docker.internal # If using host network mode
+    
+    # NOTES:
+    # - On macOS Docker runs inside a Linux VM; `network_mode: "host"` binds to that VM,
+    #   not your macOS host network interfaces. For local development on macOS you
+    #   should run the Packet Sniffer natively (`dotnet run`) and keep MOCK_MODE=true
+    #   or leave the sniffer container disabled.
+    # - For production on Linux, enable the `linux` profile and use host networking
+    #   with NET_ADMIN and NET_RAW capabilities.
+    # FOR PHYSICAL DEPLOYMENT ON LINUX (uncomment):
+    network_mode: "host"
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
+    
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+
+volumes:
+  pgdata:
